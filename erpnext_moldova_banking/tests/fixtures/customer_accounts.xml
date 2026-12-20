@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+    <Operational>
+        <Account value="22516020091">
+            <Name>Current Account MDL</Name>
+            <IbanCode>MD46AG000000022516020091</IbanCode>
+            <Currency>MDL</Currency>
+            <Status>ACTIVE</Status>
+        </Account>
+    </Operational>
+    <Card>
+        <Account value="22586937038">
+            <Name>USD card account</Name>
+            <Currency>USD</Currency>
+            <Status>ACTIVE</Status>
+            <Pan>7038</Pan>
+        </Account>
+    </Card>
+    <Loan />
+    <Deposit />
+</root>

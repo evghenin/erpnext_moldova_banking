@@ -11,18 +11,18 @@ from frappe import _
 from frappe.utils import add_days, cint, flt, get_datetime, get_time, getdate, now_datetime, today
 
 from erpnext_moldova_banking.providers.maib.client import (
-	fetch_statement_xml,
+	fetch_statement_rows,
 	get_access_token,
 	get_maib_defaults,
 	resolve_api_account_id,
 	resolve_maib_endpoints,
+	resolve_statement_product,
 )
 from erpnext_moldova_banking.providers.maib.description import build_maib_transaction_description
 from erpnext_moldova_banking.providers.maib.payments import (
 	looks_like_transfer_identity,
 	query_transfer_details,
 )
-from erpnext_moldova_banking.providers.maib.statement import parse_statement_xml
 from erpnext_moldova_banking.utils.bank_transaction_unique_key import (
 	DATE_MATCH_WINDOW_DAYS,
 	find_existing_bank_transaction,
@@ -251,6 +251,13 @@ def enrich_single_row(bank_account: str, row: dict[str, Any], settings=None) -> 
 		return row
 
 	company = frappe.db.get_value("Bank Account", bank_account, "company") or ""
+	try:
+		account_id = resolve_api_account_id(bank_account)
+		if resolve_statement_product(account_id, company) == "Card":
+			# Card statements have fewer details and no transfer-details identity.
+			return row
+	except Exception:
+		frappe.clear_messages()
 	identity = _resolve_transfer_identity(row, company=company)
 	if not identity:
 		identity = (row.get("transaction_id") or row.get("reference_number") or "").strip()
@@ -447,13 +454,12 @@ def download_maib_statement(
 
 	account_id = resolve_api_account_id(bank_account)
 	_commit_idle_transaction()
-	xml_text = fetch_statement_xml(
+	rows = fetch_statement_rows(
 		account_id,
 		_to_yyyymmdd(from_date),
 		_to_yyyymmdd(to_date),
 		company=company_name,
 	)
-	rows = parse_statement_xml(xml_text)
 	serialized: list[dict[str, Any]] = []
 	to_load = 0
 	for row in rows:
@@ -560,13 +566,12 @@ def fetch_maib_statement(
 	try:
 		account_id = resolve_api_account_id(bank_account)
 		_commit_idle_transaction()
-		xml_text = fetch_statement_xml(
+		rows = fetch_statement_rows(
 			account_id,
 			_to_yyyymmdd(from_date),
 			_to_yyyymmdd(to_date),
 			company=company,
 		)
-		rows = parse_statement_xml(xml_text)
 		rows = enrich_new_rows_with_transfer_details(bank_account, rows, settings=settings)
 		stats = ingest_transactions(bank_account, rows, submit=bool(submit))
 		status = _format_stats(stats)
@@ -701,13 +706,12 @@ def run_due_maib_statement_syncs():
 			company = frappe.db.get_value("Bank Account", row.bank_account, "company")
 			account_id = resolve_api_account_id(row.bank_account)
 			_commit_idle_transaction()
-			xml_text = fetch_statement_xml(
+			rows = fetch_statement_rows(
 				account_id,
 				_to_yyyymmdd(from_date),
 				_to_yyyymmdd(to_date),
 				company=company,
 			)
-			rows = parse_statement_xml(xml_text)
 			rows = enrich_new_rows_with_transfer_details(row.bank_account, rows, settings=settings)
 			stats = ingest_transactions(row.bank_account, rows, submit=bool(row.auto_submit))
 			_update_sync_row_status(row.bank_account, _format_stats(stats), success=True)

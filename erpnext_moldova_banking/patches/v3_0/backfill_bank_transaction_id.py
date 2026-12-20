@@ -13,8 +13,7 @@ from __future__ import annotations
 import frappe
 from frappe.utils import add_days, get_last_day, getdate
 
-from erpnext_moldova_banking.providers.maib.client import fetch_statement_xml, resolve_api_account_id
-from erpnext_moldova_banking.providers.maib.statement import parse_statement_xml
+from erpnext_moldova_banking.providers.maib.client import fetch_statement_rows, resolve_api_account_id
 from erpnext_moldova_banking.utils.bank_payment_instruction import is_maib_bank_account
 from erpnext_moldova_banking.utils.bank_transaction_unique_key import (
 	backfill_transaction_id,
@@ -73,14 +72,14 @@ def backfill_account(bank_account: str) -> dict:
 	account_id = resolve_api_account_id(bank_account)
 	totals = {"updated": 0, "ambiguous": 0, "unmatched": 0}
 	for chunk_start, chunk_end in iter_statement_chunks(span["from_date"], span["to_date"]):
-		xml_text = fetch_statement_xml(
+		rows = fetch_statement_rows(
 			account_id,
 			getdate(chunk_start).strftime("%Y%m%d"),
 			getdate(chunk_end).strftime("%Y%m%d"),
 			company=company,
 			use_actual_transaction_date=None,
 		)
-		stats = apply_statement_transaction_ids(bank_account, parse_statement_xml(xml_text))
+		stats = apply_statement_transaction_ids(bank_account, rows)
 		for key in totals:
 			totals[key] += stats[key]
 	return totals
