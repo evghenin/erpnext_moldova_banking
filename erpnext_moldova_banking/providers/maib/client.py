@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta
 from typing import Any
 
 import requests
@@ -30,6 +32,11 @@ MAIB_DEFAULTS = {
 
 STATEMENT_PATH = "/api/account-statement-queries"
 BALANCE_PATH = "/api/account-balance-queries"
+CUSTOMER_ACCOUNTS_PATH = "/api/customer-accounts-queries"
+# MAIB accepts at most 31 days between From and To (20260310–20260410 is valid).
+STATEMENT_MAX_PERIOD_DAYS = 31
+STATEMENT_PRODUCTS = ("Operational", "Card", "Deposit", "Loan")
+_PRODUCT_CACHE_ATTR = "_maib_statement_products"
 
 
 def get_maib_settings():
@@ -274,6 +281,127 @@ def _statement_date_mode_xml(use_actual_transaction_date: str | None) -> str:
 	return f"<UseActualTransactionDate>{flag}</UseActualTransactionDate>"
 
 
+def _parse_statement_yyyymmdd(value: str):
+	return datetime.strptime((value or "").strip(), "%Y%m%d").date()
+
+
+def statement_period_days(from_yyyymmdd: str, to_yyyymmdd: str) -> int | None:
+	"""Days between From and To, or None when either date is not yyyyMMdd."""
+	try:
+		start = _parse_statement_yyyymmdd(from_yyyymmdd)
+		end = _parse_statement_yyyymmdd(to_yyyymmdd)
+	except ValueError:
+		return None
+	return (end - start).days
+
+
+def iter_statement_period_chunks(
+	from_yyyymmdd: str,
+	to_yyyymmdd: str,
+	max_days: int = STATEMENT_MAX_PERIOD_DAYS,
+):
+	"""Yield inclusive yyyyMMdd slices whose From–To span is at most max_days."""
+	start = _parse_statement_yyyymmdd(from_yyyymmdd)
+	end = _parse_statement_yyyymmdd(to_yyyymmdd)
+	cursor = start
+	while cursor <= end:
+		chunk_end = min(cursor + timedelta(days=max_days), end)
+		yield cursor.strftime("%Y%m%d"), chunk_end.strftime("%Y%m%d")
+		cursor = chunk_end + timedelta(days=1)
+
+
+def _xml_local(tag: str) -> str:
+	if "}" in tag:
+		return tag.rsplit("}", 1)[-1]
+	return tag
+
+
+def parse_customer_account_products(xml_text: str) -> dict[str, str]:
+	"""Map MAIB account id to Operational / Card / Deposit / Loan."""
+	products: dict[str, str] = {}
+	if not (xml_text or "").strip():
+		return products
+	try:
+		root = ET.fromstring(xml_text)
+	except ET.ParseError:
+		return products
+
+	for section in list(root):
+		product = _xml_local(section.tag)
+		if product not in STATEMENT_PRODUCTS:
+			continue
+		for account in list(section):
+			if _xml_local(account.tag).lower() != "account":
+				continue
+			account_id = (account.attrib.get("value") or (account.text or "")).strip()
+			account_id = account_id.lstrip("0") or account_id
+			if account_id:
+				products[account_id] = product
+			for child in list(account):
+				if _xml_local(child.tag).lower() != "ibancode":
+					continue
+				iban_id = iban_to_maib_account_id(child.text)
+				if iban_id:
+					products[iban_id] = product
+	return products
+
+
+def fetch_customer_account_products(company: str | None = None) -> dict[str, str]:
+	token_payload = get_access_token(company=company)
+	token = token_payload["access_token"]
+	base = (token_payload.get("_endpoints") or resolve_maib_endpoints())["api_base_url"].rstrip("/")
+	if not base:
+		frappe.throw(_("MAIB API Base URL is required."))
+
+	try:
+		response = requests.post(
+			f"{base}{CUSTOMER_ACCOUNTS_PATH}",
+			data=b'<?xml version="1.0" encoding="utf-8"?><root></root>',
+			headers=_xml_headers(token),
+			timeout=60,
+		)
+	except requests.RequestException as e:
+		frappe.throw(_("Could not reach MAIB accounts endpoint: {0}").format(str(e)))
+
+	if response.status_code >= 400:
+		frappe.throw(
+			_("MAIB accounts request failed ({0}): {1}").format(response.status_code, response.text[:800])
+		)
+	return parse_customer_account_products(response.text or "")
+
+
+def resolve_statement_product(
+	account_id: str,
+	company: str | None = None,
+	*,
+	refresh: bool = False,
+) -> str:
+	"""Return the MAIB statement product from GET ACCOUNTS.
+
+	Card accounts must be requested in the Card section. An Operational request
+	for a card account is accepted and returned empty.
+	"""
+	account_id = (account_id or "").strip()
+	cache = getattr(frappe.local, _PRODUCT_CACHE_ATTR, None)
+	if cache is None:
+		cache = {}
+		setattr(frappe.local, _PRODUCT_CACHE_ATTR, cache)
+	cache_key = (company or "", account_id)
+	if not refresh and cache_key in cache:
+		return cache[cache_key]
+
+	products = fetch_customer_account_products(company)
+	for found_id, product in products.items():
+		cache[(company or "", found_id)] = product
+
+	product = cache.get(cache_key) or ""
+	if product not in STATEMENT_PRODUCTS:
+		frappe.throw(
+			_("MAIB account {0} was not found in the company account list.").format(account_id)
+		)
+	return product
+
+
 def fetch_statement_xml(
 	account_id: str,
 	from_yyyymmdd: str,
@@ -282,6 +410,15 @@ def fetch_statement_xml(
 	product: str = "Operational",
 	use_actual_transaction_date: str | None = "N",
 ) -> str:
+	period_days = statement_period_days(from_yyyymmdd, to_yyyymmdd)
+	if period_days is not None and period_days > STATEMENT_MAX_PERIOD_DAYS:
+		frappe.throw(
+			_("MAIB statement period cannot exceed {0} days.").format(STATEMENT_MAX_PERIOD_DAYS)
+		)
+	if (product or "").strip() == "Card":
+		# Card statements always use the actual transaction date.
+		use_actual_transaction_date = None
+
 	token_payload = get_access_token(company=company)
 	token = token_payload["access_token"]
 	base = (token_payload.get("_endpoints") or resolve_maib_endpoints())["api_base_url"].rstrip("/")
@@ -308,3 +445,34 @@ def fetch_statement_xml(
 		)
 
 	return response.text or ""
+
+
+def fetch_statement_rows(
+	account_id: str,
+	from_yyyymmdd: str,
+	to_yyyymmdd: str,
+	company: str | None = None,
+	product: str | None = None,
+	use_actual_transaction_date: str | None = "N",
+) -> list[dict[str, Any]]:
+	"""Fetch and parse a statement, splitting ranges longer than 31 days."""
+	from erpnext_moldova_banking.providers.maib.statement import parse_statement_xml
+
+	product = (product or "").strip() or resolve_statement_product(
+		account_id, company, refresh=True
+	)
+	if product == "Card":
+		use_actual_transaction_date = None
+
+	rows: list[dict[str, Any]] = []
+	for chunk_from, chunk_to in iter_statement_period_chunks(from_yyyymmdd, to_yyyymmdd):
+		xml_text = fetch_statement_xml(
+			account_id,
+			chunk_from,
+			chunk_to,
+			company=company,
+			product=product,
+			use_actual_transaction_date=use_actual_transaction_date,
+		)
+		rows.extend(parse_statement_xml(xml_text))
+	return rows

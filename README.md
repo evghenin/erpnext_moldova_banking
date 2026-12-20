@@ -2,7 +2,7 @@
 
 Frappe/ERPNext app for Moldova banking workflows: MAIB API (statements and payments), DBO file import, bank transaction automation, BNM FX rates, and Telegram notifications.
 
-**Current version: 3.0.0** (ERPNext v15 / Frappe v15). Branch `v3`.
+**Current version: 3.1.0** (ERPNext v15 / Frappe v15). Branch `v3`.
 
 | Line | What it is |
 |---|---|
@@ -11,7 +11,8 @@ Frappe/ERPNext app for Moldova banking workflows: MAIB API (statements and payme
 | Tag [`v2.1.0`](https://github.com/evghenin/erpnext_moldova_banking/releases/tag/v2.1.0) | Shareholder and Employee payments, company bank account from the party default |
 | Tag [`v2.2.0`](https://github.com/evghenin/erpnext_moldova_banking/releases/tag/v2.2.0) | Bank Payment Instruction opened from selected Purchase Invoices, Victoriabank fallback for BNM rates |
 | Tag [`v2.3.0`](https://github.com/evghenin/erpnext_moldova_banking/releases/tag/v2.3.0) and branch `v2` | Unsaved Bank Payment Instruction from a Purchase Invoice, correctable payment date, invoice cancel while linked |
-| Tag [`v3.0.0`](https://github.com/evghenin/erpnext_moldova_banking/releases/tag/v3.0.0) and branch `v3` | MAIB statement uses the operational date, and Bank Transaction stores the bank operation id |
+| Tag [`v3.0.0`](https://github.com/evghenin/erpnext_moldova_banking/releases/tag/v3.0.0) | MAIB statement uses the operational date, and Bank Transaction stores the bank operation id |
+| Tag [`v3.1.0`](https://github.com/evghenin/erpnext_moldova_banking/releases/tag/v3.1.0) and branch `v3` | MAIB card-account statements, 31-day statement periods, and cancel of a Bank Payment Instruction that was never sent |
 
 ### Features
 
@@ -39,6 +40,9 @@ Residency (`Resident` / `Non-Resident`) is stored on Company, Customer, Supplier
 - A repeat is the same bank account and `transaction_id`, whatever the posting date
 - Without a transaction id, a repeat is the same account, document number, payer, amount, currency, and a date within 7 days
 - API statement dates are the operational dates used by the maib business statement file
+- Periods longer than 31 days are split into consecutive MAIB requests
+- Before each statement request the app calls GET ACCOUNTS and uses the product returned for that account (`Operational`, `Card`, `Deposit`, or `Loan`)
+- Card-account statements are requested in the Card section; Transfer Details are not loaded for those lines
 - Optionally loads Transfer Details when MAIB accepts the identity; otherwise keeps the statement description
 - Stepped progress UI for manual fetch (list → per-transaction details/create)
 
@@ -49,6 +53,7 @@ Residency (`Resident` / `Non-Resident`) is stored on Company, Customer, Supplier
 - Supplier and Customer payments list one or more **Purchase Invoices** (also created from a Purchase Invoice). Amount and the instruction to the bank are filled from those invoices
 - Company, Shareholder, and Employee payments hide the invoice table. Amount and the instruction to the bank are entered manually
 - Send Ordinary MDL transfers, poll status
+- Cancel is allowed while the instruction is still **Not Sent**, and after the bank returns Rejected or Canceled
 - Optional **Auto Payment Entry from Statement**: match executed instruction ↔ Bank Transaction → Payment Entry → reconcile
 
 #### DBO / file import
@@ -70,7 +75,7 @@ Header format: `Incoming Bank Transaction ACC-BTN-…` / `Outgoing Bank Transact
 #### BNM exchange rates
 Protected endpoint + helpers to regenerate the API key and wire ERPNext **Currency Exchange Settings**.
 
-### Installation (v3.0.0)
+### Installation (v3.1.0)
 
 ```bash
 cd $PATH_TO_YOUR_BENCH
@@ -82,6 +87,13 @@ bench --site <site> migrate
 Branch `v2` stays on the 2.3 line.
 
 Open **Moldova Banking Settings** and configure the tabs you need (MAIB company credentials, Test/Production, Telegram bot token & chat id, etc.).
+
+### Upgrade from v3.0.0
+
+1. Update the app to branch `v3` (tag `v3.1.0`).
+2. Run `bench --site <site> migrate`.
+
+No schema change. Statement fetch now asks MAIB for the account list before each request, splits periods longer than 31 days, and can load card-account statements.
 
 ### Upgrade from v2.3.0
 

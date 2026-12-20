@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+    <Card>
+        <Account value="22586937038" PAN="7038">
+            <Currency>USD</Currency>
+            <Date value="20261112">
+                <Transaction>
+                    <DocumentNumber></DocumentNumber>
+                    <PaymentDestination>POS PURCHASE</PaymentDestination>
+                    <CreditOrDebit>D</CreditOrDebit>
+                    <TransactionId>CARDTXN1</TransactionId>
+                    <TransactionAmount>25.40</TransactionAmount>
+                </Transaction>
+            </Date>
+            <Transaction>
+                <Date>20261113</Date>
+                <PaymentDestination>CARD FEE</PaymentDestination>
+                <CreditOrDebit>D</CreditOrDebit>
+                <TransactionAmount>1.00</TransactionAmount>
+            </Transaction>
+        </Account>
+    </Card>
+</root>

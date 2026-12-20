@@ -62,15 +62,24 @@ def parse_statement_xml(xml_text: str) -> list[dict[str, Any]]:
 				continue
 
 			currency = _child_text(account, "Currency")
-			for date_node in list(account):
-				if _local(date_node.tag).lower() != "date":
-					continue
-
-				posting_date = _parse_yyyymmdd(date_node.attrib.get("value") or "")
-				for txn in list(date_node):
-					if _local(txn.tag).lower() != "transaction":
-						continue
-					row = _parse_transaction(txn, posting_date, currency)
+			for child in list(account):
+				child_name = _local(child.tag).lower()
+				if child_name == "date":
+					posting_date = _parse_yyyymmdd(child.attrib.get("value") or _child_text(child, "Date"))
+					for txn in list(child):
+						if _local(txn.tag).lower() != "transaction":
+							continue
+						row = _parse_transaction(txn, posting_date, currency)
+						if row:
+							rows.append(row)
+				elif child_name == "transaction":
+					# Card statements can list transactions with fewer details.
+					posting_date = _parse_yyyymmdd(
+						child.attrib.get("value")
+						or _child_text(child, "Date")
+						or _child_text(child, "TransactionDate")
+					)
+					row = _parse_transaction(child, posting_date, currency)
 					if row:
 						rows.append(row)
 
